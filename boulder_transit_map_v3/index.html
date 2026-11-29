@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Boulder Public Transit Coverage Map</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<style>
+html,body,#map{height:100%;margin:0;font-family:Arial,Helvetica,sans-serif}
+.box{background:rgba(255,255,255,.95);padding:8px 12px;border-radius:4px;box-shadow:0 1px 5px rgba(0,0,0,.4);font-size:13px;line-height:1.5}
+.title{font-size:17px;font-weight:bold;max-width:300px}.title small{display:block;font-size:11px;font-weight:normal;color:#555;margin-top:2px}
+.north{text-align:center;font-weight:bold;font-size:18px;line-height:1;padding:6px 10px}
+.legend{max-height:52vh;overflow-y:auto;font-size:12px;line-height:1.35}
+.legend h4{margin:0 0 3px;font-size:13px}.legend .sub{color:#666;font-size:11px;margin:4px 0 2px}
+.row{cursor:pointer;padding:1px 2px;white-space:nowrap}.row:hover{background:#eee}.row.off{opacity:.35}
+.sw{display:inline-block;width:24px;margin-right:6px;vertical-align:middle;border-radius:2px;box-shadow:0 0 0 1px #fff,0 0 0 2px #999}
+.cov{display:inline-block;width:24px;height:11px;margin-right:6px;vertical-align:middle;background:rgba(124,58,237,.3);border:1px solid rgba(124,58,237,.8)}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#fff;border:2px solid #444;margin:0 13px 0 8px;vertical-align:middle;box-sizing:content-box}
+</style></head><body><div id="map"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script src="data/routes.js"></script><script src="data/stops.js"></script><script src="data/coverage.js"></script>
+<script>
+const map=L.map('map');
+const sat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Imagery © Esri, Maxar, Earthstar Geographics | Transit data: RTD GTFS (feed 2026-09-27 to 2027-01-02)'}).addTo(map);
+const gray=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',{maxZoom:16,attribution:'Basemap © Esri, HERE, Garmin, OpenStreetMap contributors | Transit data: RTD GTFS'});
+const labels=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',{maxZoom:19}).addTo(map);
+map.createPane('cov').style.zIndex=380;
+
+const fam=r=>/^FF/.test(r)?'FF':/^AB/.test(r)?'AB':/^225/.test(r)?'225':/^228/.test(r)?'228':/^NB/.test(r)?'NB':/^LD/.test(r)?'LD1':r;
+const COL={FF:'#FFD60A',AB:'#FF3B30',AL:'#FF9500',BOLT:'#34C759',DASH:'#00C7BE',GS:'#AF52DE',JUMP:'#FF2D92',SKIP:'#5AC8FA',Bound:'#A2845E','204':'#0A84FF','205':'#A2D729','206':'#FF6B6B','208':'#7D5FFF','225':'#1E40FF','228':'#00A86B','287':'#E040FB',LD1:'#FF5E00',LX2:'#C0CA33',NB:'#26C6DA'};
+const TIER=f=>f==='FF'?3:/^(AB|AL|BOLT|LD1|LX2|GS|287|NB)$/.test(f)?2:1;
+const W={3:5,2:4,1:3};
+const colorOf=p=>COL[fam(p.route)]||'#999';
+const wOf=p=>W[TIER(fam(p.route))];
+const feats=[...ROUTES.features].sort((a,b)=>TIER(fam(a.properties.route))-TIER(fam(b.properties.route)));
+const FC={type:'FeatureCollection',features:feats};
+
+const coverage=L.geoJSON(COVERAGE,{pane:'cov',style:{color:'#c4b5fd',weight:1.5,opacity:.9,fillColor:'#7c3aed',fillOpacity:.25},interactive:false}).addTo(map);
+const casing=L.geoJSON(FC,{style:f=>({color:'#fff',weight:wOf(f.properties)+3,opacity:.9,lineCap:'round'}),interactive:false});
+let active=null;
+const baseStyle=f=>({color:colorOf(f.properties),weight:wOf(f.properties),opacity:1,lineCap:'round'});
+const routes=L.geoJSON(FC,{style:baseStyle,onEachFeature:(f,l)=>{
+  l.bindTooltip('Route '+f.properties.route+' – '+f.properties.name,{sticky:true});
+  l.on('mouseover',()=>{l.setStyle({weight:wOf(f.properties)+4});l.bringToFront()});
+  l.on('mouseout',()=>l.setStyle({weight:wOf(f.properties)}));
+}});
+const routeGroup=L.layerGroup([casing,routes]).addTo(map);
+const rad=()=>{const z=map.getZoom();return z<=11?1.2:z==12?2:z==13?3:4.5};
+const stops=L.geoJSON(STOPS,{
+  pointToLayer:(f,ll)=>L.circleMarker(ll,{radius:rad(),color:'#333',weight:1.2,fillColor:'#fff',fillOpacity:1}),
+  onEachFeature:(f,l)=>l.bindPopup('<b>'+f.properties.name+'</b><br>Routes: '+f.properties.routes+'<br>Scheduled trips (all service days): '+f.properties.trips)
+}).addTo(map);
+map.on('zoomend',()=>stops.eachLayer(l=>l.setRadius(rad())));
+map.fitBounds(coverage.getBounds().pad(0.03));
+
+L.control.layers({'Satellite imagery':sat,'Light gray map':gray},{'Place labels':labels,'400 m walking coverage':coverage,'Bus routes':routeGroup,'Bus stops':stops},{collapsed:false,position:'topright'}).addTo(map);
+L.control.scale({metric:true,imperial:true,position:'bottomleft'}).addTo(map);
+function ctl(pos,html,cls){const c=L.control({position:pos});c.onAdd=()=>{const d=L.DomUtil.create('div','box '+(cls||''));d.innerHTML=html;L.DomEvent.disableClickPropagation(d);L.DomEvent.disableScrollPropagation(d);return d};c.addTo(map);return c}
+const km=COVERAGE.features[0].properties.area_km2;
+ctl('topleft','Where Can You Walk to a Bus in Boulder?<small>RTD routes and stops with a 400 m (~5 min) walking catchment. Areas without purple shading have no stop within walking distance (~'+km+' km² covered).</small>','title');
+ctl('topleft','N<br>▲','north');
+
+// legend: one row per route family, click to highlight
+const fams={};feats.forEach(f=>{const k=fam(f.properties.route);if(!fams[k])fams[k]=f.properties.name});
+const keys=Object.keys(fams).sort((a,b)=>TIER(b)-TIER(a)||a.localeCompare(b,undefined,{numeric:true}));
+const nm={FF:'Flatiron Flyer',AB:'Boulder / Airport',LD1:'Longmont / Denver'};
+let h='<h4>Bus routes</h4><div class="sub">Click a route to highlight it. Thicker line = regional/express service.</div>';
+keys.forEach(k=>{h+='<div class="row" data-k="'+k+'"><span class="sw" style="height:'+(W[TIER(k)]+1)+'px;background:'+COL[k]+'"></span><b>'+k+'</b> '+(nm[k]||fams[k])+'</div>'});
+h+='<div class="sub">Other</div><div><span class="dot"></span>Bus stop (click for info)</div><div><span class="cov"></span>Within 400 m (~5 min walk) of a stop</div>';
+const lg=ctl('bottomright',h,'legend');
+document.querySelector('.legend').addEventListener('click',e=>{
+  const r=e.target.closest('.row');if(!r)return;const k=r.dataset.k;active=(active===k)?null:k;
+  document.querySelectorAll('.row').forEach(x=>x.classList.toggle('off',active&&x.dataset.k!==active));
+  routes.eachLayer(l=>{const on=!active||fam(l.feature.properties.route)===active;l.setStyle({opacity:on?1:.12});if(on&&active)l.bringToFront()});
+  casing.eachLayer(l=>l.setStyle({opacity:(!active||fam(l.feature.properties.route)===active)?.9:.05}));
+});
+</script></body></html>
